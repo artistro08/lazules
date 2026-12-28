@@ -99,7 +99,7 @@ public sealed class Speaker
         }
 
         loop = new CancellationTokenSource();
-        if (App.Client.Transport is WebRtcTransport || !TryListen(loop.Token))
+        if (App.Client.Transport is WebRtcTransport || DiscoveryFailedBefore() || !TryListen(loop.Token))
         {
             _ = RunDialAsync(loop.Token);
         }
@@ -143,6 +143,11 @@ public sealed class Speaker
     // =========================================================================
     // LISTENING (SERVER INITIATED CONNECTIONS)
     // =========================================================================
+
+    /// <summary>Whether the connected server already failed to find this PC once, so waiting for it again would only delay the speaker.</summary>
+    /// <returns>True when the speaker should connect through the server right away.</returns>
+    private static bool DiscoveryFailedBefore()
+        => (App.Client.ServerInfo?.ServerId is { Length: > 0 } serverId) && (App.Settings.SpeakerUndiscoveredServerId == serverId);
 
     /// <summary>Starts the listener and the mDNS announcement; returns false when either can't start, so the caller dials instead.</summary>
     /// <param name="ct">Canceled when the speaker stops.</param>
@@ -204,6 +209,13 @@ public sealed class Speaker
         // Not both at once: the spec forbids connecting to servers while advertising.
         App.Log("Speaker: Music Assistant didn't connect to this PC; connecting through the server instead");
         StopListening();
+
+        // Remembered so the next start skips the wait; turning the speaker off and on in Settings tries discovery again.
+        if (App.Client.ServerInfo?.ServerId is { Length: > 0 } serverId)
+        {
+            App.Settings.SpeakerUndiscoveredServerId = serverId;
+            App.Settings.Save();
+        }
         _ = RunDialAsync(ct);
     }
 

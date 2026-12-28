@@ -76,6 +76,9 @@ public sealed partial class SettingsPage : Page
     {
         if (SpeakerSwitch.IsOn == App.Settings.SpeakerEnabled) return;
         App.Settings.SpeakerEnabled = SpeakerSwitch.IsOn;
+
+        // A fresh start for discovery, in case the server or the network changed since it last failed.
+        App.Settings.SpeakerUndiscoveredServerId = null;
         App.Settings.Save();
         await App.Window.Speaker.SyncAsync();
     }
