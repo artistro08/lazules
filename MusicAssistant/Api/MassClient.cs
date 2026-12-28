@@ -714,7 +714,8 @@ public sealed class MassClient : IDisposable
                 break;
             case "media_item_updated":
                 // A favorite added or removed anywhere (this app, the web app, the Android app) arrives here.
-                if (data.Deserialize<MediaItem>(Json.Options) is { } updated) RecordFavorite(updated, updated.Favorite);
+                // Newer servers keep favorites per user and send this event to everyone, so an unset state says nothing about ours.
+                if (data.Deserialize<MediaItem>(Json.Options) is { Favorite: { } state } updated) RecordFavorite(updated, state);
                 break;
             case "queue_time_updated":
                 if (objectId is not null && Queues.TryGetValue(objectId, out PlayerQueue? q) && (data.ValueKind == JsonValueKind.Number))
@@ -792,8 +793,9 @@ public sealed class MassClient : IDisposable
                 return;
             }
 
-            knownFavorites[uri] = current.Favorite;
-            RecordFavorite(current, current.Favorite);
+            bool favorite = current.Favorite == true;
+            knownFavorites[uri] = favorite;
+            RecordFavorite(current, favorite);
             FavoritesChanged?.Invoke();
         }
         catch (Exception ex) when (ExceptionFilters.IsRecoverable(ex))
