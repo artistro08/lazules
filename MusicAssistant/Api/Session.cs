@@ -36,6 +36,12 @@ public sealed class Session
     /// <summary>server_id of the last Sendspin server this PC's speaker played for, which wins ties between idle servers.</summary>
     public string? SpeakerLastPlaybackServerId { get; set; }
 
+    /// <summary>
+    /// server_id of the Music Assistant server that never found this PC's speaker on the network (one in a Docker bridge
+    /// network can't see the announcement), so the speaker connects through it right away. Null while discovery is worth trying.
+    /// </summary>
+    public string? SpeakerUndiscoveredServerId { get; set; }
+
     /// <summary>Closing the window hides the app and keeps it running, instead of quitting. Default on.</summary>
     public bool    RunInBackground { get; set; } = true;
 
