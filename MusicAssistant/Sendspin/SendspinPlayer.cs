@@ -52,9 +52,12 @@ public sealed class SendspinPlayer : IDisposable
     private bool     everActivated;
     private bool     playerRoleActive;
     private byte[]?  pendingLongTermPsk;
+
+    /// <summary>Pairing activations received since the last handshake, which the pairing messages must carry.</summary>
+    private int      pairingIndex;
     private int      volume = 100;
     private bool     muted;
-    private int      staticDelayMs;
+    private int      outputDelayMs;
 
     // Time sync burst.
     private readonly List<(double Measurement, double MaxError, long T4, double Rtt)> burstSamples = [];
@@ -160,7 +163,7 @@ public sealed class SendspinPlayer : IDisposable
     {
         if (Activities.Contains("pairing"))
         {
-            connection.SendControl("pair/abort", new { reason = "concurrent_attempt" });
+            connection.SendControl("pair/abort", new { pairing_index = pairingIndex, reason = "concurrent_attempt" });
             connection.Abort("Another server holds this speaker");
             return;
         }
@@ -188,6 +191,7 @@ public sealed class SendspinPlayer : IDisposable
             // A (re)handshake restarts the activation sequence; pairing state that belonged to the old keys is void.
             activated = false;
             pendingLongTermPsk = null;
+            pairingIndex = 0;
             StopTimers();
         }
         Notify();
@@ -246,9 +250,8 @@ public sealed class SendspinPlayer : IDisposable
             {
                 supported_formats  = SupportedFormats(),
                 buffer_capacity    = BufferCapacityBytes,
-                supported_commands = new[] { "volume", "mute" },
             },
-            ["supported_pair_methods"] = new[] { new { method = "pairing_psk", locations = new[] { "operator" } } },
+            ["supported_pair_methods"] = new { pairing_psk = new { locations = new[] { "operator" } } },
             ["unpaired_access"]        = new { enabled = true },
         };
         connection.SendControl("client/hello", hello);
@@ -287,7 +290,7 @@ public sealed class SendspinPlayer : IDisposable
                     OnStreamStart(payload);
                     break;
                 case "stream/clear":
-                    if (RolesInclude(payload, "player")) scheduler?.Clear();
+                    OnStreamClear(payload);
                     break;
                 case "stream/end":
                     OnStreamEnd(payload);
@@ -323,6 +326,7 @@ public sealed class SendspinPlayer : IDisposable
         bool first = !everActivated;
         everActivated = true;
         Activities    = activities;
+        if (activities.Contains("pairing")) pairingIndex++;
         Activated?.Invoke(this, first);
         if (payload.TryGetProperty("active_roles", out JsonElement roles)) playerRoleActive = roles.EnumerateArray().Any(r => r.GetString() == "player@v1");
 
@@ -382,6 +386,18 @@ public sealed class SendspinPlayer : IDisposable
         Notify();
     }
 
+    /// <summary>Drops buffered audio: all of it for a seek, or only from a server time on when the server replaces what comes next.</summary>
+    private void OnStreamClear(JsonElement payload)
+    {
+        if (!RolesInclude(payload, "player")) return;
+        if (payload.TryGetProperty("from_timestamp", out JsonElement from))
+        {
+            scheduler?.ClearFrom(from.GetInt64());
+            return;
+        }
+        scheduler?.Clear();
+    }
+
     private void OnStreamEnd(JsonElement payload)
     {
         if (!RolesInclude(payload, "player")) return;
@@ -403,8 +419,8 @@ public sealed class SendspinPlayer : IDisposable
             case "mute":
                 muted  = player.GetProperty("mute").GetBoolean();
                 break;
-            case "set_static_delay":
-                SetStaticDelay(player.GetProperty("static_delay_ms").GetInt32());
+            case "set_output_delay":
+                SetOutputDelay(player.GetProperty("output_delay_ms").GetInt32());
                 break;
             default:
                 return;
@@ -416,10 +432,10 @@ public sealed class SendspinPlayer : IDisposable
         Notify();
     }
 
-    private void SetStaticDelay(int ms)
+    private void SetOutputDelay(int ms)
     {
-        staticDelayMs = Math.Clamp(ms, 0, 5000);
-        if (scheduler is not null) scheduler.OutputDelayUs = staticDelayMs * 1000L;
+        outputDelayMs = Math.Clamp(ms, 0, 5000);
+        if (scheduler is not null) scheduler.OutputDelayUs = outputDelayMs * 1000L;
     }
 
     /// <summary>Perceived loudness to amplitude: (volume / 100) ^ 1.5, per the player role specification.</summary>
@@ -427,7 +443,7 @@ public sealed class SendspinPlayer : IDisposable
 
     private void OnBinary(byte[] frame)
     {
-        // 4 = player audio chunk.
+        // 4 = player audio chunk: type, server time (8 bytes), send_ahead (4 bytes, only for measuring delay), audio.
         if ((frame[0] != 4) || (frame.Length < 13) || decoder is null || scheduler is null) return;
         if (!playerRoleActive) return;
 
@@ -441,26 +457,29 @@ public sealed class SendspinPlayer : IDisposable
     // STATE
     // =========================================================================
 
-    /// <summary>client/state: available once the clock is synchronized, plus the player object the server keys playback on.</summary>
+    /// <summary>client/state: held back until the clock is synchronized, as the spec requires, then the full player object the server keys playback on.</summary>
     private void SendState()
     {
-        if (!connection.Ready) return;
-        bool synced = timeFilter.IsSynchronized;
+        if (!connection.Ready || !timeFilter.IsSynchronized) return;
         connection.SendControl("client/state", new
         {
-            available = synced,
+            available = true,
             player = new
             {
                 volume,
                 muted,
-                static_delay_ms       = staticDelayMs,
+                output_delay_ms       = outputDelayMs,
                 // Buffer over the relay so jittery, head-of-line-blocked chunks arrive before their play time.
                 required_lead_time_ms = remote ? 1500 : 250,
                 min_buffer_ms         = remote ? 1500 : 500,
-                supported_commands    = new[] { "set_static_delay" },
+                supported_commands    = SupportedCommands(),
             },
         });
     }
+
+    /// <summary>What the server may set. Once this PC is paired with any server, only a paired session may change the output delay.</summary>
+    private string[] SupportedCommands()
+        => Paired || !identity.HasPairingRecords ? ["volume", "mute", "set_output_delay"] : ["volume", "mute"];
 
     /// <summary>The app asks the server to pair this player; the server then re-handshakes with the pairing PSK and activates pairing.</summary>
     private void StartPairing(JsonElement payload)
@@ -468,7 +487,7 @@ public sealed class SendspinPlayer : IDisposable
         string? method = payload.TryGetProperty("pairing", out JsonElement p) && p.TryGetProperty("method", out JsonElement m) ? m.GetString() : null;
         if ((method != "pairing_psk") || (connection.Matched?.Category != Identity.PskCategory.Pairing))
         {
-            connection.SendControl("pair/abort", new { reason = "method_not_supported" });
+            connection.SendControl("pair/abort", new { pairing_index = pairingIndex, reason = "method_not_supported" });
             return;
         }
         lock (gate)
@@ -477,6 +496,7 @@ public sealed class SendspinPlayer : IDisposable
             activated = false;
             pendingLongTermPsk = RandomNumberGenerator.GetBytes(NoiseCrypto.KeySize);
         }
+        connection.SendControl("client/pair-init", new { pairing_index = pairingIndex });
         connection.SendControl("client/pair-finalize", new { long_term_psk = Base64Url.Encode(pendingLongTermPsk!) });
     }
 

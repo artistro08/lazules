@@ -76,6 +76,34 @@ public sealed class AudioSchedulerTests
     }
 
     [Fact]
+    public void Plays_earlier_by_the_output_delay()
+    {
+        AudioScheduler scheduler = Synchronized();
+        long due = Clock.NowUs() + 1_000_000;
+        scheduler.OutputDelayUs = 200_000;
+        scheduler.Enqueue(Chunk(scheduler, due, 480, 0.5f));
+
+        Assert.False(IsSilent(Render(scheduler, 480, due - 200_000)));
+    }
+
+    [Fact]
+    public void Clear_from_a_time_keeps_the_audio_before_it()
+    {
+        AudioScheduler scheduler = Synchronized();
+        long due = Clock.NowUs() + 100_000;
+        scheduler.Enqueue(Chunk(scheduler, due, 480, 0.5f));
+        scheduler.Enqueue(Chunk(scheduler, due + 10_000, 480, 0.5f));
+        scheduler.ClearFrom(due + 10_000);
+
+        Assert.False(IsSilent(Render(scheduler, 480, due)));
+        Assert.True(IsSilent(Render(scheduler, 480, due + 10_000)));
+
+        // The timeline goes on: a replacement for the cleared part plays.
+        Assert.True(scheduler.Enqueue(Chunk(scheduler, due + 20_000, 480, 0.5f)));
+        Assert.False(IsSilent(Render(scheduler, 480, due + 20_000)));
+    }
+
+    [Fact]
     public void Refuses_audio_past_a_minute_ahead()
     {
         AudioScheduler scheduler = Synchronized();

@@ -57,12 +57,12 @@ public sealed class TimeFilter
         }
     }
 
-    /// <summary>Whether the filter has enough measurements to convert between the clocks.</summary>
+    /// <summary>Whether the filter can convert between the clocks: from the first measurement on, with drift added by later ones.</summary>
     public bool IsSynchronized
     {
         get
         {
-            lock (gate) return (count >= 2) && !double.IsInfinity(offsetCovariance);
+            lock (gate) return (count >= 1) && !double.IsInfinity(offsetCovariance);
         }
     }
 

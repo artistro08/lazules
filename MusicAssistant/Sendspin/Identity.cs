@@ -108,6 +108,9 @@ public sealed class Identity
     /// <returns>The matching entry, or <see langword="null"/> when this player has no such key.</returns>
     public PskEntry? Lookup(string pskId) => psks.GetValueOrDefault(pskId);
 
+    /// <summary>Whether this PC is paired with any server.</summary>
+    public bool HasPairingRecords => psks.Values.Any(e => e.Category == PskCategory.LongTerm);
+
     /// <summary>Version-0 pairing token: "SP:0" + base32(client key || pairing PSK) with every 2 written as 9.</summary>
     public string PairingToken => $"SP:0{Base32([.. PublicKey, .. PairingPsk]).Replace('2', '9')}";
 

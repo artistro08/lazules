@@ -16,6 +16,7 @@
     <Compile Include="..\..\MusicAssistant\Sendspin\AudioScheduler.cs" Link="Sendspin\AudioScheduler.cs" />
     <Compile Include="..\..\MusicAssistant\Sendspin\Base64Url.cs" Link="Sendspin\Base64Url.cs" />
     <Compile Include="..\..\MusicAssistant\Sendspin\Clock.cs" Link="Sendspin\Clock.cs" />
+    <Compile Include="..\..\MusicAssistant\Sendspin\FragmentAssembler.cs" Link="Sendspin\FragmentAssembler.cs" />
     <Compile Include="..\..\MusicAssistant\Sendspin\ISendspinSocket.cs" Link="Sendspin\ISendspinSocket.cs" />
     <Compile Include="..\..\MusicAssistant\Sendspin\SendspinListener.cs" Link="Sendspin\SendspinListener.cs" />
     <Compile Include="..\..\MusicAssistant\Sendspin\TimeFilter.cs" Link="Sendspin\TimeFilter.cs" />
