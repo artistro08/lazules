@@ -714,7 +714,16 @@ public sealed class MassClient : IDisposable
                 break;
             case "media_item_updated":
                 // A favorite added or removed anywhere (this app, the web app, the Android app) arrives here.
-                if (data.Deserialize<MediaItem>(Json.Options) is { } updated) RecordFavorite(updated, updated.Favorite);
+                // Newer servers keep favorites per user and send this event to everyone, so an unset state says nothing about ours.
+                if (data.Deserialize<MediaItem>(Json.Options) is { Favorite: { } state } updated) RecordFavorite(updated, state);
+                break;
+            case "favorite_updated":
+                // Newer servers announce each user's like, dislike or cleared state here instead.
+                if ((data.Deserialize<FavoriteUpdate>(Json.Options) is { Uri.Length: > 0 } update) && (update.UserId == CurrentUser?.UserId))
+                {
+                    RecordFavorite(new MediaItem { Uri = update.Uri }, update.Favorite == true);
+                    _ = SpreadFavoriteAsync(update.Uri);
+                }
                 break;
             case "queue_time_updated":
                 if (objectId is not null && Queues.TryGetValue(objectId, out PlayerQueue? q) && (data.ValueKind == JsonValueKind.Number))
@@ -792,13 +801,39 @@ public sealed class MassClient : IDisposable
                 return;
             }
 
-            knownFavorites[uri] = current.Favorite;
-            RecordFavorite(current, current.Favorite);
+            bool favorite = current.Favorite == true;
+            knownFavorites[uri] = favorite;
+            RecordFavorite(current, favorite);
             FavoritesChanged?.Invoke();
         }
         catch (Exception ex) when (ExceptionFilters.IsRecoverable(ex))
         {
             Logger?.Invoke($"Couldn't look up whether {uri} is a favorite: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Applies the recorded favorite state of a library item to its provider URIs too. The favorite_updated event only
+    /// names the library URI, while a queue item for a streaming track is addressed by the provider's.
+    /// </summary>
+    /// <param name="uri">The library URI from the event.</param>
+    /// <returns>A task that completes once the state was applied or the lookup failed.</returns>
+    private async Task SpreadFavoriteAsync(string uri)
+    {
+        try
+        {
+            MediaItem item = await GetItemByUriAsync(uri);
+
+            // Read after the lookup: a second change may have arrived while it was in flight.
+            if (knownFavorites.TryGetValue(uri, out bool favorite))
+            {
+                RecordFavorite(item, favorite);
+                FavoritesChanged?.Invoke();
+            }
+        }
+        catch (Exception ex) when (ExceptionFilters.IsRecoverable(ex))
+        {
+            Logger?.Invoke($"Couldn't look up the provider copies of {uri}: {ex.Message}");
         }
     }
 

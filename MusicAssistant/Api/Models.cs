@@ -229,8 +229,8 @@ public class MediaItem : System.ComponentModel.INotifyPropertyChanged
     /// <summary>True when the item can be started on a player as is.</summary>
     public bool    IsPlayable { get; set; }
 
-    /// <summary>True when the item is marked as a favorite.</summary>
-    public bool    Favorite   { get; set; }
+    /// <summary>True when the item is marked as a favorite, false when it is not (newer servers: disliked), null when the user expressed nothing.</summary>
+    public bool?   Favorite   { get; set; }
 
     /// <summary>The item's own availability flag, used when it has no provider mappings.</summary>
     public bool    Available  { get; set; } = true;
@@ -321,7 +321,7 @@ public class MediaItem : System.ComponentModel.INotifyPropertyChanged
 
     /// <summary>In the library: a favorite always is, otherwise any provider copy marked in_library (the web app's rule).</summary>
     [JsonIgnore]
-    public bool IsInLibrary => Favorite || (ProviderMappings?.Any(m => m.InLibrary == true) == true);
+    public bool IsInLibrary => (Favorite == true) || (ProviderMappings?.Any(m => m.InLibrary == true) == true);
 
     /// <summary>Playable right now: any available provider copy, or the item's own flag when it carries no mappings (folders, item mappings).</summary>
     [JsonIgnore]
@@ -415,6 +415,19 @@ public class MediaItem : System.ComponentModel.INotifyPropertyChanged
     /// <summary>The item's own image only, never one inherited from its album or artists.</summary>
     public MediaImage? OwnImage()
         => Image ?? Metadata?.Images?.FirstOrDefault(i => i.Type == "thumb") ?? Metadata?.Images?.FirstOrDefault();
+}
+
+/// <summary>Data of the favorite_updated event: one user's new favorite state on a library item.</summary>
+public sealed class FavoriteUpdate
+{
+    /// <summary>Library URI of the item.</summary>
+    public string Uri      { get; set; } = "";
+
+    /// <summary>True for a like, false for a dislike, null when the user cleared their choice.</summary>
+    public bool?  Favorite { get; set; }
+
+    /// <summary>Id of the user whose state changed; other users' updates don't concern this client.</summary>
+    public string UserId   { get; set; } = "";
 }
 
 /// <summary>One way the server can deliver audio to a player: its own protocol or a protocol player it wraps.</summary>

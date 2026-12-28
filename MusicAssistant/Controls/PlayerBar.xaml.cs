@@ -489,7 +489,7 @@ public sealed partial class PlayerBar : UserControl
         if (Queue?.CurrentItem?.MediaItem is not { } track) return;
 
         // Immediate feedback: flip the fill now and pop the icon; the server call confirms or reverts.
-        bool willBe = !track.Favorite;
+        bool willBe = track.Favorite != true;
         LikeIcon.Glyph      = willBe ? "\uEB52" : "\uEB51";
         LikeIcon.Foreground = willBe ? AccentBrush : DefaultBrush;
         Pop(LikeScale);

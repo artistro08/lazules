@@ -419,7 +419,7 @@ public partial class App : Application
     {
         // Decided up front: the server's media_item_updated event lands before the reply and already updates the
         // queue's copy of this track, which may be this very item, so flipping it afterward would undo the change.
-        bool favorite = !item.Favorite;
+        bool favorite = item.Favorite != true;
         try
         {
             if (favorite)

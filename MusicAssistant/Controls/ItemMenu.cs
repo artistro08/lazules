@@ -157,7 +157,8 @@ public static class ItemMenu
         // Favorites (not for browse folders, which the server cannot favorite).
         if (item.MediaType != "folder")
         {
-            Add(menu, item.Favorite ? "Remove from favorites" : "Add to favorites", item.Favorite ? "\uEB52" : "\uEB51", () => App.ToggleFavoriteAsync(item));
+            bool isFavorite = item.Favorite == true;
+            Add(menu, isFavorite ? "Remove from favorites" : "Add to favorites", isFavorite ? "\uEB52" : "\uEB51", () => App.ToggleFavoriteAsync(item));
         }
 
         // Add to playlist: tracks, and albums, which the server unwraps into their tracks.

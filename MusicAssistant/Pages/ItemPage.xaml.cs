@@ -102,7 +102,7 @@ public sealed partial class ItemPage : Page
         // "Genre" / "Artist" would just repeat the type label above the name.
         SubtitleText.Visibility = string.Equals(item.SubtitleText, item.MediaType, StringComparison.OrdinalIgnoreCase)
             ? Visibility.Collapsed : Visibility.Visible;
-        FavoriteToggle.IsChecked = item.Favorite;
+        FavoriteToggle.IsChecked = item.Favorite == true;
 
         string? description = item.Metadata?.Description;
         DescriptionText.Text       = description ?? "";
@@ -232,7 +232,7 @@ public sealed partial class ItemPage : Page
     private async void OnFavorite(object sender, RoutedEventArgs e)
     {
         await App.ToggleFavoriteAsync(item);
-        FavoriteToggle.IsChecked = item.Favorite;
+        FavoriteToggle.IsChecked = item.Favorite == true;
     }
 
     private void OnTrackClick(object sender, ItemClickEventArgs e)
