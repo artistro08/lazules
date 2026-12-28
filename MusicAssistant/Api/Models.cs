@@ -417,6 +417,19 @@ public class MediaItem : System.ComponentModel.INotifyPropertyChanged
         => Image ?? Metadata?.Images?.FirstOrDefault(i => i.Type == "thumb") ?? Metadata?.Images?.FirstOrDefault();
 }
 
+/// <summary>Data of the favorite_updated event: one user's new favorite state on a library item.</summary>
+public sealed class FavoriteUpdate
+{
+    /// <summary>Library URI of the item.</summary>
+    public string Uri      { get; set; } = "";
+
+    /// <summary>True for a like, false for a dislike, null when the user cleared their choice.</summary>
+    public bool?  Favorite { get; set; }
+
+    /// <summary>Id of the user whose state changed; other users' updates don't concern this client.</summary>
+    public string UserId   { get; set; } = "";
+}
+
 /// <summary>One way the server can deliver audio to a player: its own protocol or a protocol player it wraps.</summary>
 public sealed class OutputProtocol
 {

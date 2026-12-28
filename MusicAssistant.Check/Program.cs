@@ -130,6 +130,15 @@ await client.PlayerCommandAsync("p1", "pause");
 await Task.Delay(200);
 Check(events.Contains("media_item_updated") && (playing.Favorite == true), "unset favorite in an update event ignored");
 
+// favorite_updated: only this user's changes count, and they reach queue items addressed by a provider URI
+MediaItem upNext = client.Queues["p1"].NextItem!.MediaItem!;
+await client.PlayerCommandAsync("p1", "next");
+await Task.Delay(300);
+Check((playing.Favorite == true) && (upNext.Favorite == true), "like applied to every copy, another user's change ignored");
+await client.PlayerCommandAsync("p1", "stop");
+await Task.Delay(300);
+Check((playing.Favorite != true) && (upNext.Favorite != true), "cleared favorite applied to every copy");
+
 // Image URLs
 Check(client.ImageUrl(new MediaImage { ProxyId = "abc", Path = "x", Provider = "spotify" }) == "http://127.0.0.1:18095/imageproxy/abc?size=256", "opaque proxy url");
 Check(client.ImageUrl(new MediaImage { Path = "https://cdn/img.jpg", Provider = "spotify", RemotelyAccessible = true }) == "https://cdn/img.jpg", "remote https passthrough");
@@ -215,7 +224,7 @@ static async Task ServeAsync(HttpListener listener)
                 break;
 
             case "player_queues/all":
-                await Send(ws, new { message_id = id, result = new[] { new { queue_id = "p1", display_name = "Kitchen", state = "idle", items = 1, repeat_mode = "off", current_item = new { queue_id = "p1", queue_item_id = "q1", name = "Track 1", media_item = UnsetFavoriteTrack() } } } });
+                await Send(ws, new { message_id = id, result = new[] { new { queue_id = "p1", display_name = "Kitchen", state = "idle", items = 1, repeat_mode = "off", current_item = new { queue_id = "p1", queue_item_id = "q1", name = "Track 1", media_item = UnsetFavoriteTrack() }, next_item = new { queue_id = "p1", queue_item_id = "q2", name = "Track 1", media_item = new { item_id = "s1", provider = "spotify--1", name = "Track 1", uri = "spotify--1://track/s1", media_type = "track" } } } } });
                 break;
 
             case "music/tracks/library_items":
@@ -231,6 +240,21 @@ static async Task ServeAsync(HttpListener listener)
             case "players/cmd/pause":
                 await Send(ws, new { message_id = id, result = (object?)null });
                 await Send(ws, new { @event = "media_item_updated", object_id = "library://track/1", data = UnsetFavoriteTrack() });
+                break;
+
+            case "players/cmd/next":
+                await Send(ws, new { message_id = id, result = (object?)null });
+                await Send(ws, FavoriteUpdated("u1", true));
+                await Send(ws, FavoriteUpdated("u2", null));
+                break;
+
+            case "players/cmd/stop":
+                await Send(ws, new { message_id = id, result = (object?)null });
+                await Send(ws, FavoriteUpdated("u1", null));
+                break;
+
+            case "music/item_by_uri":
+                await Send(ws, new { message_id = id, result = UnsetFavoriteTrack() });
                 break;
 
             case "auth/logout":
@@ -265,6 +289,14 @@ static object UnsetFavoriteTrack() => new
     uri        = "library://track/1",
     media_type = "track",
     favorite   = (bool?)null,
+    provider_mappings = new[] { new { item_id = "s1", provider_domain = "spotify", provider_instance = "spotify--1" } },
+};
+
+static object FavoriteUpdated(string userId, bool? favorite) => new
+{
+    @event    = "favorite_updated",
+    object_id = "library://track/1",
+    data      = new { uri = "library://track/1", media_type = "track", item_id = "1", favorite, user_id = userId },
 };
 
 static Task Send(WebSocket ws, object payload)
