@@ -425,6 +425,7 @@ public sealed class SendspinPlayer : IDisposable
             default:
                 return;
         }
+        App.Debug($"Speaker: server set volume {volume}, muted {muted}, output delay {outputDelayMs} ms");
         ApplyGain();
         // StopTimers disposes it under the same lock on a close.
         lock (gate) stateTimer?.Change(StateInterval, StateInterval);
