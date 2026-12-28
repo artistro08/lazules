@@ -9,9 +9,8 @@ namespace MusicAssistant.Sendspin;
 /// fragment reassembly and in-band re-handshakes. Hands decrypted control
 /// messages and binary frames up; knows nothing about roles.
 ///
-/// Wire details follow aiosendspin (what Music Assistant runs): fragments use
-/// type 2 (more) and 3 (last) with the original type in the first frame, and
-/// a transport plaintext is at most 65519 bytes.
+/// A transport plaintext is at most 65519 bytes; larger messages travel as
+/// fragments, see <see cref="FragmentAssembler"/>.
 /// </summary>
 /// <remarks>
 /// @link https://github.com/Sendspin/spec/blob/main/messaging.md#communication
@@ -25,8 +24,6 @@ public sealed class SendspinConnection : IDisposable
     private const int  MaxTransportFrame     = 65535;
     private const int  MaxReassembly         = 4 * 1024 * 1024;
     private const byte TypeJson              = 0;
-    private const byte TypeFragmentMore      = 2;
-    private const byte TypeFragmentEnd       = 3;
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>What a completed handshake agreed on.</summary>
@@ -47,9 +44,9 @@ public sealed class SendspinConnection : IDisposable
     private byte[]          rawClientInit = [];
     private TaskCompletionSource? established;
     private CancellationTokenSource? handshakeTimer;
-    private MemoryStream?   fragment;
-    private byte            fragmentType;
     private bool            closed;
+
+    private readonly FragmentAssembler assembler = new(MaxReassembly);
 
     /// <summary>The server's server_id from server/init; empty until it arrives.</summary>
     public string  ServerId       { get; private set; } = "";
@@ -143,17 +140,10 @@ public sealed class SendspinConnection : IDisposable
                 return;
             }
 
-            // Fragment: [2][origType][data...] then [2][data] ... [3][data]; encrypt in send order under the lock.
-            Span<byte> body   = plaintext.AsSpan(1);
-            int first  = Math.Min(body.Length, MaxTransportPlaintext - 2);
-            socket.SendBinary(current.Encrypt([TypeFragmentMore, plaintext[0], .. body[..first]]));
-            Span<byte> rest = body[first..];
-            while (rest.Length > 0)
+            // Encrypted in send order under the lock.
+            foreach (byte[] fragment in FragmentAssembler.Split(plaintext, MaxTransportPlaintext))
             {
-                int take = Math.Min(rest.Length, MaxTransportPlaintext - 1);
-                bool last = take == rest.Length;
-                socket.SendBinary(current.Encrypt([last ? TypeFragmentEnd : TypeFragmentMore, .. rest[..take]]));
-                rest = rest[take..];
+                socket.SendBinary(current.Encrypt(fragment));
             }
         }
     }
@@ -303,53 +293,30 @@ public sealed class SendspinConnection : IDisposable
                 return;
             }
 
-            switch (plaintext[0])
+            if (plaintext[0] == FragmentAssembler.FragmentType)
             {
-                case TypeFragmentMore:
-                case TypeFragmentEnd:
-                    if (!Reassemble(plaintext, out byte[]? whole)) return;
+                try
+                {
+                    if (assembler.Add(plaintext) is not { } whole) return;
                     toDispatch = whole;
-                    break;
-                default:
-                    if (fragment is not null)
-                    {
-                        Fail("Frame received inside a fragmented message");
-                        return;
-                    }
-                    toDispatch = plaintext;
-                    break;
+                }
+                catch (FormatException ex)
+                {
+                    Fail(ex.Message);
+                    return;
+                }
+            }
+            else if (assembler.InProgress)
+            {
+                Fail("Frame received inside a fragmented message");
+                return;
+            }
+            else
+            {
+                toDispatch = plaintext;
             }
         }
         Dispatch(toDispatch);
-    }
-
-    private bool Reassemble(byte[] plaintext, out byte[] whole)
-    {
-        whole = [];
-        if (fragment is null)
-        {
-            if ((plaintext[0] != TypeFragmentMore) || (plaintext.Length < 2) || plaintext[1] is TypeFragmentMore or TypeFragmentEnd)
-            {
-                Fail("Malformed fragment");
-                return false;
-            }
-            fragmentType = plaintext[1];
-            fragment = new MemoryStream();
-            fragment.Write(plaintext, 2, plaintext.Length - 2);
-            return false;
-        }
-        fragment.Write(plaintext, 1, plaintext.Length - 1);
-        if (fragment.Length > MaxReassembly)
-        {
-            fragment = null;
-            Fail("Fragmented message too large");
-            return false;
-        }
-        if (plaintext[0] == TypeFragmentMore) return false;
-
-        whole = [fragmentType, .. fragment.ToArray()];
-        fragment = null;
-        return true;
     }
 
     private void Dispatch(byte[] plaintext)

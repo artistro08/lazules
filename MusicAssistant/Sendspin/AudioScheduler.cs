@@ -78,7 +78,7 @@ public sealed class AudioScheduler
         softDeadbandUs  = remote ? 500_000   : 100;
     }
 
-    /// <summary>Extra local delay applied to every chunk (output_delay / static delay), microseconds.</summary>
+    /// <summary>Delay behind the audio port, such as an external amplifier; every chunk plays this much earlier to make up for it. Microseconds.</summary>
     public long OutputDelayUs { get; set; }
 
     /// <summary>Last measured error between the output timeline and the target, microseconds (positive = late).</summary>
@@ -137,6 +137,32 @@ public sealed class AudioScheduler
         }
     }
 
+    /// <summary>
+    /// Drops only the chunks from a server time on and keeps playing the earlier ones. The generation stays, because
+    /// the timeline continues with the chunks that follow.
+    /// </summary>
+    /// <param name="serverTimeUs">Server clock time of the first chunk to drop, in microseconds.</param>
+    public void ClearFrom(long serverTimeUs)
+    {
+        lock (gate)
+        {
+            List<Chunk> kept = [.. queue.UnorderedItems.Select(item => item.Element).Where(chunk => chunk.ServerTimeUs < serverTimeUs)];
+            queue.Clear();
+            queuedFrames = 0;
+            foreach (Chunk chunk in kept)
+            {
+                queue.Enqueue(chunk, chunk.ServerTimeUs);
+                queuedFrames += chunk.Frames;
+            }
+
+            if (current?.ServerTimeUs >= serverTimeUs)
+            {
+                current = null;
+                offset  = 0;
+            }
+        }
+    }
+
     /// <summary>The generation new chunks must carry to be accepted; it advances on every <see cref="Clear"/>.</summary>
     public int CurrentGeneration
     {
@@ -173,7 +199,7 @@ public sealed class AudioScheduler
                 }
 
                 long slotTime   = firstFrameTimeUs + (long)(written * frameUs);
-                long targetTime = timeFilter.ComputeClientTime(current.ServerTimeUs) + OutputDelayUs + (long)(offset * frameUs);
+                long targetTime = timeFilter.ComputeClientTime(current.ServerTimeUs) - OutputDelayUs + (long)(offset * frameUs);
                 // Greater than 0: this sample is overdue.
                 long error      = slotTime - targetTime;
                 Interlocked.Exchange(ref syncErrorUs, error);
